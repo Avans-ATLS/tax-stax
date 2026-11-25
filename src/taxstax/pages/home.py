@@ -9,7 +9,8 @@ import dash_bootstrap_components as dbc
 from dash import Input, Output, State, callback, dcc, html
 
 from components import UPLOAD_STYLE, section_label
-from data import load_abundance, parse_tsv
+from conversion import convert_abundance
+from data import load_abundance_frames, parse_tsv
 
 # new
 from io import StringIO
@@ -38,15 +39,34 @@ layout = dbc.Container(
         section_label("Abundance TSV(s)"),
         dcc.Upload(
             id="upload-abundance",
-            children=html.Div(["Abundance TSV(s)", html.Br(), html.Small("one or multiple GermGenie/emu files")]),
+            children=html.Div([
+                "Abundance TSV(s)", html.Br(),
+                html.Small("GermGenie or single/combined EMU files"),
+            ]),
             style=UPLOAD_STYLE, multiple=True,
         ),
         _status_row("upload-abundance-status", "btn-clear-abundance"),
+        html.Div(
+            id="abundance-conversion-status",
+            style={"fontSize": "0.78rem", "marginTop": "6px"},
+        ),
+        dbc.Button(
+            "Download generated mapping TSV",
+            id="btn-download-mapping",
+            size="sm",
+            color="secondary",
+            outline=True,
+            style={"display": "none", "marginTop": "4px"},
+        ),
+        dcc.Download(id="download-mapping"),
 
         section_label("Samplesheet TSV"),
         dcc.Upload(
             id="upload-samplesheet",
-            children=html.Div(["Samplesheet TSV", html.Br(), html.Small("optional, create groups and sample order")]),
+            children=html.Div([
+                "Samplesheet TSV", html.Br(),
+                html.Small("optional, create groups/order or upload a downloaded mapping TSV"),
+            ]),
             style=UPLOAD_STYLE, multiple=False,
         ),
         _status_row("upload-samplesheet-status", "btn-clear-samplesheet"),
@@ -84,18 +104,76 @@ layout = dbc.Container(
 @callback(
     Output("store-abundance", "data"),
     Output("upload-abundance-status", "children"),
+    Output("store-generated-mapping", "data"),
+    Output("abundance-conversion-status", "children"),
     Input("upload-abundance", "contents"),
     State("upload-abundance", "filename"),
     prevent_initial_call=True,
 )
 def store_abundance(contents_list, filenames):
     if not contents_list:
-        return None, ""
+        return None, "", None, ""
     try:
-        df = load_abundance(contents_list)
-        return df.to_json(orient="split"), f"{len(filenames)} file(s), {len(df)} rows"
+        if not filenames or len(contents_list) != len(filenames):
+            raise ValueError("Could not match each uploaded file to its filename.")
+
+        abundance_frames = []
+        mapping_frames = []
+        formats = []
+        warnings = []
+        for contents, filename in zip(contents_list, filenames):
+            uploaded_df = parse_tsv(contents)
+            abundance_df, mapping_df, metadata = convert_abundance(
+                uploaded_df, filename
+            )
+            abundance_frames.append(abundance_df)
+            formats.append(metadata.detected_format)
+            if mapping_df is not None:
+                mapping_frames.append(mapping_df)
+            if metadata.warning_reason:
+                warnings.append(metadata.warning_reason)
+
+        df = load_abundance_frames(abundance_frames)
+        mapping_json = None
+        if mapping_frames:
+            mapping_df = pd.concat(mapping_frames, ignore_index=True)
+            mapping_df.insert(1, "samplename", mapping_df["sample"])
+            mapping_df.insert(2, "group", "")
+            mapping_df["total_reads"] = (
+                mapping_df["mapped"] + mapping_df["unmapped"]
+            )
+            mapping_json = mapping_df.to_json(orient="split")
+
+        format_text = ", ".join(dict.fromkeys(formats))
+        messages = []
+        if warnings:
+            messages.append(html.Div(
+                [html.Strong(
+                    "Mapping statistics unavailable; abundance analysis can still proceed. "
+                ), *[
+                    html.Div(reason) for reason in dict.fromkeys(warnings)
+                ]],
+                style={"color": "#856404", "marginBottom": "4px"},
+            ))
+        if mapping_json:
+            messages.append(html.Div(
+                "A mapping TSV is available to download. Upload it manually in the "
+                "Samplesheet field to annotate total reads and % mapped. If you need "
+                "existing groups or sample names, merge these mapping columns into "
+                "your samplesheet first.",
+                style={"color": "#3a5f78"},
+            ))
+        return (
+            df.to_json(orient="split"),
+            f"{len(filenames)} file(s), {len(df)} rows",
+            mapping_json,
+            html.Div([
+                html.Div(f"Detected format(s): {format_text}", style={"color": "#3a5f78"}),
+                *messages,
+            ]),
+        )
     except Exception as e:
-        return None, f"✗ {e}"
+        return None, f"✗ {e}", None, ""
 
 
 # Samplesheet upload, store
@@ -138,6 +216,8 @@ def store_legend_upload(contents, filename):
 @callback(
     Output("store-abundance", "data", allow_duplicate=True),
     Output("upload-abundance-status", "children", allow_duplicate=True),
+    Output("store-generated-mapping", "data", allow_duplicate=True),
+    Output("abundance-conversion-status", "children", allow_duplicate=True),
     Output("upload-abundance", "contents"),
     Output("upload-abundance", "filename"),
     Input("btn-clear-abundance", "n_clicks"),
@@ -145,8 +225,11 @@ def store_legend_upload(contents, filename):
 )
 def clear_abundance(n):
     if not n:
-        return dash.no_update, dash.no_update, dash.no_update, dash.no_update
-    return None, "", None, None
+        return (
+            dash.no_update, dash.no_update, dash.no_update,
+            dash.no_update, dash.no_update, dash.no_update,
+        )
+    return None, "", None, "", None, None
 
 
 @callback(
@@ -225,3 +308,26 @@ def download_wide(n, data):
               .reset_index())
     wide.columns.name = None
     return dcc.send_data_frame(wide.to_csv, "abundances_wide.tsv", sep="\t", index=False)
+
+
+@callback(
+    Output("btn-download-mapping", "style"),
+    Input("store-generated-mapping", "data"),
+)
+def toggle_mapping_button(data):
+    return {"display": "inline-block" if data else "none", "marginTop": "4px"}
+
+
+@callback(
+    Output("download-mapping", "data"),
+    Input("btn-download-mapping", "n_clicks"),
+    State("store-generated-mapping", "data"),
+    prevent_initial_call=True,
+)
+def download_mapping(n, data):
+    if not n or not data:
+        return dash.no_update
+    df = pd.read_json(StringIO(data), orient="split")
+    return dcc.send_data_frame(
+        df.to_csv, "generated_mapping.tsv", sep="\t", index=False
+    )

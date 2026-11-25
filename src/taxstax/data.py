@@ -79,6 +79,13 @@ def parse_tsv(contents: str) -> pd.DataFrame:
 def load_abundance(contents_list: list[str]) -> pd.DataFrame:
     """Concatenate one or more uploaded abundance TSVs."""
     frames = [parse_tsv(c) for c in contents_list]
+    return load_abundance_frames(frames)
+
+
+def load_abundance_frames(frames: list[pd.DataFrame]) -> pd.DataFrame:
+    """Concatenate and validate parsed abundance tables."""
+    if not frames:
+        raise ValueError("No abundance data was provided.")
     df = pd.concat(frames, ignore_index=True)
     df.columns = df.columns.str.strip()
     required = {"sample", "species", "abundance"}
@@ -137,10 +144,18 @@ def apply_samplesheet(df: pd.DataFrame, ss: Optional[pd.DataFrame]) -> tuple[pd.
                 continue
             mapped = pd.to_numeric(row["mapped"], errors="coerce")
             mapped = 0.0 if pd.isna(mapped) else float(mapped)
-            total = mapped
-            for c in read_cols - {"mapped"}:
-                val = pd.to_numeric(row[c], errors="coerce")
-                total += 0.0 if pd.isna(val) else float(val)
+            if "total_reads" in ss.columns:
+                total = pd.to_numeric(row["total_reads"], errors="coerce")
+                if pd.isna(total):
+                    raise ValueError(
+                        "Samplesheet column 'total_reads' must contain numeric values."
+                    )
+                total = float(total)
+            else:
+                total = mapped
+                for c in read_cols - {"mapped"}:
+                    val = pd.to_numeric(row[c], errors="coerce")
+                    total += 0.0 if pd.isna(val) else float(val)
             read_totals[sname] = {"total": total, "mapped": mapped}
 
     return df, ordered, groups, read_totals

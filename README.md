@@ -45,18 +45,24 @@ Follow the steps below to install and run the app locally.
 #### Installation
 
 ```bash
-git clone https://github.com/<your-username>/tax-stax.git
+git clone https://github.com/Avans-ATLS/tax-stax.git
 cd tax-stax
-pip install dash dash-bootstrap-components pandas plotly
+pip install -r requirements.txt
 ```
 
 #### Running the app
 
 ```bash
-python tax_stax.py
+python src/taxstax/app.py
 ```
 
-By default the app runs on `http://0.0.0.0:8050/tax-stax/` (adjust the port/prefix in the script if needed for your server setup).
+By default the app runs on `http://127.0.0.1:8050/taxstax/`.
+
+#### Running conversion tests
+
+```bash
+PYTHONPATH=src python -m unittest discover -s tests
+```
 
 # Input file formats
 ## Abundance file(s)
@@ -76,11 +82,13 @@ TaxStax supports multiple abundance input formats, so the tool is usable on Germ
 When supplied with multiple abundance TSVs, TaxStax will visualize all samples from all files in the same plot.
 
 ### EMU file(s)
-[EMU](https://github.com/treangenlab/emu) outputs one abundance file per sample, but these files can not be loaded into TaxStax. Use the `emu combine-outputs` command from EMU to combine multiple samples into one file.
+[EMU](https://github.com/treangenlab/emu) TSV files are detected and converted during upload. TaxStax supports single-sample relative abundance files, single-sample files containing `estimated counts`, and combined files from `emu combine-outputs` with or without `--counts`. Single-sample filenames (without `.tsv`) and combined sample-column names (without `.fastq`, `.fastq.gz`, `.fq` or `.fq.gz`) become the sample names.
 
-See the GitHub of EMU for instructions: https://github.com/treangenlab/emu#combine-outputs
+Relative abundances are converted to percentages. Rows without a species assignment and `unmapped`/`mapped_unclassified` rows are not included in the plotted abundance. Combined files with ambiguous values are rejected rather than guessed.
 
-TaxStax supports outputs from `emu combine-outputs` with or without the `--counts` flag. 
+In combined EMU files, blank sample cells on species rows represent zero abundance. EMU estimated counts can be fractional; when a single-sample file contains both `abundance` and `estimated counts`, counts are used to calculate percentages including unmapped and unclassified reads.
+
+Mapping statistics can be generated for single-sample EMU counts files. Download the generated mapping TSV and upload it manually in the Samplesheet field to display total reads and percentage mapped. The generated TSV includes a `samplename` column populated with the sample name, an empty `group` column to fill in, and `total_reads` to avoid double-counting unclassified mapped reads. Merge its mapping columns into an existing samplesheet if you need to preserve sample groups or custom names. Mapping statistics are unavailable for relative-abundance-only inputs and combined EMU files.
 
 ## Samplesheet
 A samplesheet is optional, but is very useful for reproducibility, visualizing subsets of your samples and adding metadata.

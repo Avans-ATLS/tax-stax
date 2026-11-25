@@ -61,6 +61,7 @@ navbar = dbc.Row(
 app.layout = html.Div([
     # shared stores (survive navigation between pages)
     dcc.Store(id="store-abundance"),
+    dcc.Store(id="store-generated-mapping"),
     dcc.Store(id="store-samplesheet"),
     dcc.Store(id="store-legend"),       # raw uploaded legend
     dcc.Store(id="store-color-map"),    # computed color map (legend + palette fallback)
