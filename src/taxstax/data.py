@@ -69,11 +69,11 @@ METRIC_LABELS: dict[str, str] = {
 
 # Data helpers
 
-def parse_tsv(contents: str) -> pd.DataFrame:
+def parse_tsv(contents: str, dtype=None) -> pd.DataFrame:
     """Decode a base64 upload and return a DataFrame."""
     _header, encoded = contents.split(",", 1)
     decoded = base64.b64decode(encoded)
-    return pd.read_csv(io.StringIO(decoded.decode("utf-8")), sep="\t")
+    return pd.read_csv(io.StringIO(decoded.decode("utf-8")), sep="\t", dtype=dtype)
 
 
 def load_abundance(contents_list: list[str]) -> pd.DataFrame:
@@ -96,11 +96,11 @@ def load_abundance_frames(frames: list[pd.DataFrame]) -> pd.DataFrame:
     return df
 
 
-def df_from_store(json_str: Optional[str]) -> Optional[pd.DataFrame]:
+def df_from_store(json_str: Optional[str], dtype=None) -> Optional[pd.DataFrame]:
     """Safely read a DataFrame from a JSON store, avoiding the literal-string FutureWarning."""
     if not json_str:
         return None
-    return pd.read_json(io.StringIO(json_str), orient="split")
+    return pd.read_json(io.StringIO(json_str), orient="split", dtype=dtype)
 
 
 def apply_samplesheet(df: pd.DataFrame, ss: Optional[pd.DataFrame]) -> tuple[pd.DataFrame, list[str], dict, dict]:
@@ -159,6 +159,27 @@ def apply_samplesheet(df: pd.DataFrame, ss: Optional[pd.DataFrame]) -> tuple[pd.
             read_totals[sname] = {"total": total, "mapped": mapped}
 
     return df, ordered, groups, read_totals
+
+
+def validate_pair_groups(records: list[dict], selected_groups: list[str]) -> dict[str, list[str]]:
+    """Return duplicate selected groups for each pair in alpha-plot records."""
+    seen: dict[str, set[str]] = {}
+    duplicates: dict[str, list[str]] = {}
+    for record in records:
+        pair = record.get("pair")
+        if pair is None or pd.isna(pair) or not str(pair).strip():
+            continue
+        pair = str(pair).strip()
+        pair_groups = seen.setdefault(pair, set())
+        for group in selected_groups:
+            if group not in record["groups"]:
+                continue
+            if group in pair_groups:
+                conflicts = duplicates.setdefault(pair, [])
+                if group not in conflicts:
+                    conflicts.append(group)
+            pair_groups.add(group)
+    return duplicates
 
 
 def filter_species(df: pd.DataFrame, mode: str, top_n: int, min_pct: float) -> pd.DataFrame:

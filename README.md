@@ -84,11 +84,13 @@ When supplied with multiple abundance TSVs, TaxStax will visualize all samples f
 ### EMU file(s)
 [EMU](https://github.com/treangenlab/emu) TSV files are detected and converted during upload. TaxStax supports single-sample relative abundance files, single-sample files containing `estimated counts`, and combined files from `emu combine-outputs` with or without `--counts`. Single-sample filenames (without `.tsv`) and combined sample-column names (without `.fastq`, `.fastq.gz`, `.fq` or `.fq.gz`) become the sample names.
 
-Relative abundances are converted to percentages. Rows without a species assignment and `unmapped`/`mapped_unclassified` rows are not included in the plotted abundance. Combined files with ambiguous values are rejected rather than guessed.
+Relative abundances are converted to percentages. Rows without a species assignment and `unmapped`/`mapped_unclassified` rows are not included in the plotted abundance. Combined files with ambiguous values are rejected.
 
 In combined EMU files, blank sample cells on species rows represent zero abundance. EMU estimated counts can be fractional; when a single-sample file contains both `abundance` and `estimated counts`, counts are used to calculate percentages including unmapped and unclassified reads.
 
-Mapping statistics can be generated for single-sample EMU counts files. Download the generated mapping TSV and upload it manually in the Samplesheet field to display total reads and percentage mapped. The generated TSV includes a `samplename` column populated with the sample name, an empty `group` column to fill in, and `total_reads` to avoid double-counting unclassified mapped reads. Merge its mapping columns into an existing samplesheet if you need to preserve sample groups or custom names. Mapping statistics are unavailable for relative-abundance-only inputs and combined EMU files.
+Mapping statistics can be generated for single-sample EMU counts files. Download the generated mapping TSV and upload it manually in the Samplesheet field to display total reads and percentage mapped. The generated TSV includes a `samplename` column populated with the sample name, an empty `group` column to fill in, and `total_reads` to avoid double-counting unclassified mapped reads. Merge its mapping columns into an existing samplesheet if you need to preserve sample groups or custom names. 
+
+Mapping statistics are unavailable for relative-abundance-only inputs and combined EMU files.
 
 ## Samplesheet
 A samplesheet is optional, but is very useful for reproducibility, visualizing subsets of your samples and adding metadata.
@@ -119,6 +121,18 @@ The example below will give the "Group" options "All" (S1,S2,S3), "Control" (S1)
 | S2     | Treated_1  | Treatment |
 | S3     | Treated_2  | Treatment,Fig1 |
 
+### Paired alpha diversity
+Add an optional `pair` column to identify samples from the same subject:
+
+| sample | samplename | group | pair |
+|--------|------------|-------|------|
+| S1 | Control_1 | Control,Fig1 | P1 |
+| S2 | Treated_1 | Treatment,Fig1 | P1 |
+| S3 | Control_2 | Control | P2 |
+| S4 | Treated_2 | Treatment | P2 |
+
+On the Alpha diversity page, select the groups to compare and enable **Show paired lines**. Deselect **All** when comparing conditions: it contains every sample and can cause duplicate groups for a pair. Blank pair values remain unpaired. If a pair has multiple samples in a selected group, its line is skipped and a warning is shown. The checkbox is unavailable without pair IDs.
+
 ### With mapping stats
 If you want to show mapping statistics above the bars for your samples, you can also add this as extra headers to your samplesheet! If you supply a samplesheet like the example below, each sample bar will be annotated with the total amount of input reads (mapped + unclassified_mapped + unmapped) and the percentage of mapped reads ((mapped/total reads)*100).
 
@@ -129,6 +143,8 @@ If you want to show mapping statistics above the bars for your samples, you can 
 | S3     | Treated_2  | Treatment,Fig1 | 2777 | 2 | 1 |
 
 You can also supply a samplesheet that does not contain the `group` column, but does contain the columns needed for the mapping stats.
+
+When working with paired samples, a "pair" column can also be added between the "group" and "mapped" column as described before.
 
 ## Legend TSV (optional)
 A legend TSV can be used to fix colors for specific species. You can create it manually like the example below, or use the build-in color picker from TaxStax to assign colors to species and export the legend via the "Download legend TSV" button.

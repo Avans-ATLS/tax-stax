@@ -16,6 +16,7 @@ import json
 
 import dash
 import dash_bootstrap_components as dbc
+import pandas as pd
 import plotly.graph_objects as go
 from dash import Input, Output, State, callback, dcc, html
 
@@ -26,6 +27,7 @@ from data import (
     apply_samplesheet,
     compute_alpha_diversity,
     df_from_store,
+    validate_pair_groups,
 )
 
 
@@ -87,6 +89,11 @@ layout = dbc.Container(
                         options=[{"label": " Show individual samples", "value": "show"}],
                         value=["show"], style={"fontSize": "0.82rem"},
                         switch=True,
+                    ),
+                    dcc.Checklist(
+                        id="checklist-alpha-paired",
+                        options=[{"label": " Show paired lines", "value": "paired", "disabled": True}],
+                        value=[], style={"fontSize": "0.82rem"},
                     ),
 
                     section_label("Point jitter"),
@@ -204,6 +211,24 @@ def update_alpha_group_options(abundance_json, ss_json):
 
 # 2. Compute per-sample diversity values + which group(s) each sample belongs to
 @callback(
+    Output("checklist-alpha-paired", "options"),
+    Output("checklist-alpha-paired", "value"),
+    Input("store-samplesheet", "data"),
+)
+def update_alpha_pair_option(ss_json):
+    ss = df_from_store(ss_json, dtype={"pair": "string"})
+    available = (
+        ss is not None and "pair" in ss.columns
+        and ss["pair"].notna().any()
+        and ss["pair"].dropna().astype(str).str.strip().ne("").any()
+    )
+    return (
+        [{"label": " Show paired lines", "value": "paired", "disabled": not available}],
+        dash.no_update if available else [],
+    )
+
+
+@callback(
     Output("store-alpha-data", "data"),
     Input("store-abundance", "data"),
     Input("store-samplesheet", "data"),
@@ -214,9 +239,20 @@ def update_alpha_data(abundance_json, ss_json, metric):
         return None
     try:
         df = df_from_store(abundance_json)
-        ss = df_from_store(ss_json)
+        ss = df_from_store(ss_json, dtype={"pair": "string"})
         df, _, groups, _ = apply_samplesheet(df, ss)
         diversity_df = compute_alpha_diversity(df, metric or "shannon")
+
+        sample_to_pair = {}
+        if ss is not None and "pair" in ss.columns:
+            for _, row in ss.iterrows():
+                pair = row["pair"]
+                if pd.isna(pair) or not str(pair).strip():
+                    continue
+                sample = row["samplename"]
+                if pd.isna(sample):
+                    sample = row["sample"]
+                sample_to_pair[sample] = str(pair).strip()
 
         named_groups = [g for g in groups if g != "All"]
         sample_to_groups: dict[str, list[str]] = {
@@ -231,6 +267,7 @@ def update_alpha_data(abundance_json, ss_json, metric):
                 "sample": row["sample"],
                 "value": row["value"],
                 "groups": sample_to_groups.get(row["sample"], ["All"]),
+                "pair": sample_to_pair.get(row["sample"]),
             }
             for _, row in diversity_df.iterrows()
         ]
@@ -257,11 +294,12 @@ def update_alpha_data(abundance_json, ss_json, metric):
     Input("slider-alpha-xangle", "value"),
     Input("input-alpha-ytitle", "value"),
     Input("input-alpha-title", "value"),
+    Input("checklist-alpha-paired", "value"),
 )
 def render_alpha_plot(
     data_json, included_groups, metric, plot_type, show_points_val,
     jitter, point_size, palette_name, font_size, fig_width, fig_height,
-    x_angle, y_title, plot_title,
+    x_angle, y_title, plot_title, paired_val=None,
 ):
     fig_w = int(fig_width or 900)
     fig_h = int(fig_height or 600)
@@ -289,6 +327,7 @@ def render_alpha_plot(
         records = json.loads(data_json)
         palette = PALETTES.get(palette_name, PALETTES["Plotly (default)"])
         show_points = bool(show_points_val) and "show" in show_points_val
+        paired = bool(paired_val) and "paired" in paired_val
         metric_label = METRIC_LABELS.get(metric, "Alpha diversity")
 
         fig = go.Figure()
@@ -306,9 +345,9 @@ def render_alpha_plot(
                     line_color=color, fillcolor=_hex_to_rgba(color, 0.35),
                     box_visible=True, box_line_color="#333333", box_line_width=1.5,
                     meanline_visible=True, meanline_color="#333333",
-                    points="all" if show_points else False,
-                    # offset points beside the violin — pointpos=0 hides them behind box_visible's box
-                    pointpos=-1.5, jitter=jitter,
+                    points="all" if show_points and not paired else False,
+                    # The paired points are drawn separately above the violin box.
+                    pointpos=0 if paired else -1.5, jitter=0 if paired else jitter,
                     marker=dict(size=point_size, color=color),
                     # only the sample points respond to hover — avoids the violin/kde
                     # hover comparison line bleeding into neighboring violins
@@ -317,17 +356,58 @@ def render_alpha_plot(
                     hovertemplate=f"<b>%{{text}}</b><br>{metric_label}: %{{y:.3f}}<extra></extra>",
                     showlegend=False,
                 ))
+                if paired and show_points:
+                    fig.add_trace(go.Scatter(
+                        x=[g] * len(values), y=values, mode="markers",
+                        marker=dict(size=point_size, color=color), text=samples,
+                        hovertemplate=f"<b>%{{text}}</b><br>{metric_label}: %{{y:.3f}}<extra></extra>",
+                        showlegend=False,
+                    ))
             else:
                 fig.add_trace(go.Box(
                     x=[g] * len(values), y=values, name=g,
                     marker_color=color, line_color=color,
                     boxpoints="all" if show_points else "outliers",
-                    pointpos=0, jitter=jitter,
+                    pointpos=0, jitter=0 if paired else jitter,
                     marker=dict(size=point_size, color=color),
                     text=samples,
                     hovertemplate=f"<b>%{{text}}</b><br>{metric_label}: %{{y:.3f}}<extra></extra>",
                     showlegend=False,
                 ))
+
+        warning = ""
+        if paired:
+            duplicates = validate_pair_groups(records, included_groups)
+            if duplicates:
+                details = "; ".join(
+                    f"{pair}: {', '.join(groups)}"
+                    for pair, groups in duplicates.items()
+                )
+                warning = f"Paired lines skipped for duplicate groups (pair: group): {details}"
+
+            pair_rows = {}
+            for record in records:
+                pair = record.get("pair")
+                if pair is None or pd.isna(pair) or not str(pair).strip():
+                    continue
+                pair = str(pair).strip()
+                if pair in duplicates or pd.isna(record["value"]):
+                    continue
+                for group in included_groups:
+                    if group in record["groups"]:
+                        pair_rows.setdefault(pair, []).append((group, record["value"], record["sample"]))
+
+            group_order = {group: index for index, group in enumerate(included_groups)}
+            for rows in pair_rows.values():
+                if len({row[2] for row in rows}) < 2:
+                    continue
+                rows.sort(key=lambda row: group_order[row[0]])
+                fig.add_trace(go.Scatter(
+                    x=[row[0] for row in rows], y=[row[1] for row in rows],
+                    mode="lines", line=dict(color="rgba(80,80,80,0.5)", width=1),
+                    hoverinfo="skip", showlegend=False,
+                ))
+            fig.update_layout(boxmode="overlay", violinmode="overlay")
 
         fig.update_layout(
             template="simple_white",
@@ -342,7 +422,7 @@ def render_alpha_plot(
             hovermode="closest",
         )
 
-        return fig, ""
+        return fig, warning
 
     except Exception as e:
         return empty(f"Error: {e}", error=True), ""
@@ -379,11 +459,12 @@ def export_alpha_html(n, figure):
     State("slider-alpha-xangle", "value"),
     State("input-alpha-ytitle", "value"),
     State("input-alpha-title", "value"),
+    State("checklist-alpha-paired", "value"),
     prevent_initial_call=True,
 )
 def save_alpha_settings(n, metric, groups, plot_type, show_points, jitter,
                        point_size, palette, font_size, fig_width, fig_height,
-                       x_angle, y_title, plot_title):
+                       x_angle, y_title, plot_title, paired_val):
     if not n:
         return dash.no_update
     settings = {
@@ -400,6 +481,7 @@ def save_alpha_settings(n, metric, groups, plot_type, show_points, jitter,
         "x_angle": x_angle,
         "y_title": y_title,
         "plot_title": plot_title,
+        "paired": paired_val,
     }
     return dict(content=json.dumps(settings, indent=2),
                 filename="alpha_diversity_settings.json", type="application/json")
@@ -420,15 +502,17 @@ def save_alpha_settings(n, metric, groups, plot_type, show_points, jitter,
     Output("slider-alpha-xangle", "value", allow_duplicate=True),
     Output("input-alpha-ytitle", "value", allow_duplicate=True),
     Output("input-alpha-title", "value", allow_duplicate=True),
+    Output("checklist-alpha-paired", "value", allow_duplicate=True),
     Output("upload-alpha-settings-status", "children"),
     Input("upload-alpha-settings", "contents"),
     State("upload-alpha-settings", "filename"),
     State("alpha-groups-included", "options"),
+    State("checklist-alpha-paired", "options"),
     prevent_initial_call=True,
 )
-def load_alpha_settings(contents, filename, group_options):
+def load_alpha_settings(contents, filename, group_options, pair_options):
     if not contents:
-        return (dash.no_update,) * 13 + ("",)
+        return (dash.no_update,) * 14 + ("",)
     try:
         _header, encoded = contents.split(",", 1)
         settings = json.loads(base64.b64decode(encoded).decode("utf-8"))
@@ -451,10 +535,11 @@ def load_alpha_settings(contents, filename, group_options):
             settings.get("x_angle", 0),
             settings.get("y_title", ""),
             settings.get("plot_title", ""),
+            settings.get("paired", []) if pair_options and not pair_options[0].get("disabled") else [],
             str(filename or "Loaded settings"),
         )
     except (ValueError, KeyError, TypeError) as error:
-        return (dash.no_update,) * 13 + (f"Could not load settings: {error}",)
+        return (dash.no_update,) * 14 + (f"Could not load settings: {error}",)
 
 
 # Clear alpha-diversity settings and restore defaults
@@ -475,16 +560,17 @@ def load_alpha_settings(contents, filename, group_options):
     Output("slider-alpha-xangle", "value", allow_duplicate=True),
     Output("input-alpha-ytitle", "value", allow_duplicate=True),
     Output("input-alpha-title", "value", allow_duplicate=True),
+    Output("checklist-alpha-paired", "value", allow_duplicate=True),
     Input("btn-clear-alpha-settings", "n_clicks"),
     State("alpha-groups-included", "options"),
     prevent_initial_call=True,
 )
 def clear_alpha_settings(n, group_options):
     if not n:
-        return (dash.no_update,) * 16
+        return (dash.no_update,) * 17
     all_groups = [option["value"] for option in (group_options or [])]
     return (
         "", None, None,
         "shannon", all_groups, "box", ["show"], 0.3, 6,
-        "Plotly (default)", 12, 900, 600, 0, "", "",
+        "Plotly (default)", 12, 900, 600, 0, "", "", [],
     )

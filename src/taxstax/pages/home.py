@@ -188,7 +188,9 @@ def store_samplesheet(contents, filename):
     if not contents:
         return None, ""
     try:
-        df = parse_tsv(contents)
+        df = parse_tsv(contents, dtype=str)
+        df.columns = df.columns.str.strip()
+        df = df.map(lambda value: value.strip() if isinstance(value, str) else value)
         return df.to_json(orient="split"), f"{filename}"
     except Exception as e:
         return None, f"✗ {e}"
