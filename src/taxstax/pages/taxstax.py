@@ -99,8 +99,6 @@ layout = dbc.Container(
                     "padding": "20px 24px", "backgroundColor": "#ffffff",
                     "height": "100vh", "overflowY": "auto",
                 }, children=[
-                    html.Div(id="plot-warning",
-                             style={"color": "#c0392b", "fontSize": "0.85rem", "marginBottom": "8px"}),
                     dcc.Graph(
                         id="main-plot",
                         style={"height": "580px"},
@@ -420,7 +418,6 @@ def mutate_sample_order(up_clicks, down_clicks, reset_clicks, selected_group,
 # Render plot uses store-color-map directly
 @callback(
     Output("main-plot", "figure"),
-    Output("plot-warning", "children"),
     Input("store-abundance", "data"),
     Input("store-samplesheet", "data"),
     Input("store-color-map", "data"),
@@ -462,7 +459,7 @@ def render_plot(
         return f
 
     if not abundance_json:
-        return empty(), ""
+        return empty()
 
     try:
         df = df_from_store(abundance_json)
@@ -551,12 +548,10 @@ def render_plot(
             annotations=read_total_annotations,
         )
 
-        warning = (f"⚠ {len(sample_order)} samples — consider filtering by group for clarity."
-                   if len(sample_order) > 60 else "")
-        return fig, warning
+        return fig
 
     except Exception as e:
-        return empty(f"Error: {e}", error=True), ""
+        return empty(f"Error: {e}", error=True)
 
 
 # HTML export
