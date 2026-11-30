@@ -95,6 +95,8 @@ Mapping statistics are unavailable for relative-abundance-only inputs and combin
 ## Samplesheet
 A samplesheet is optional, but is very useful for reproducibility, visualizing subsets of your samples and adding metadata.
 
+Uploads remain active while navigating between pages or starting another analysis in the same browser tab. The upload page lists the files currently in use; replace them or use their **✕** buttons to clear inputs you do not want to reuse.
+
 If you do not upload a samplesheet, all samples will be included in the plot using the value from `sample` in the abundance file. By default samples are sorted alphabetically, but you can change the order manually.
 ### Basic, renaming only
 The most basic form of a samplesheet that TaxStax can use looks like:

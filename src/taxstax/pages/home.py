@@ -35,7 +35,6 @@ layout = dbc.Container(
         html.Img(src=dash.get_asset_url("logo_text.png"),
                  style={"height": "120px", "display": "block", "margin": "0 auto 16px auto"}),
         html.H5("Upload your data", style={"color": "#1a3a52", "marginBottom": "16px"}),
-
         section_label("Abundance TSV(s)"),
         dcc.Upload(
             id="upload-abundance",
@@ -88,6 +87,20 @@ layout = dbc.Container(
            color="secondary", outline=True, style={"display": "none", "marginTop": "4px", "marginLeft": "4px"}),
         dcc.Download(id="download-wide"),
 
+        dbc.Alert([
+            html.Div(
+                "Uploaded files remain active when you switch pages or start another analysis. "
+                "Review the files below and use ✕ to clear any you do not want to reuse."
+            ),
+            html.Div(id="active-upload-summary", style={"marginTop": "6px"}),
+        ], color="info", style={
+            "fontSize": "0.78rem",
+            "marginTop": "12px",
+            "backgroundColor": "transparent",
+            "border": f"2px solid {UPLOAD_STYLE['color']}",
+            "color": UPLOAD_STYLE["color"],
+        }),
+
         html.Div(style={"display": "flex", "alignItems": "center", "justifyContent": "space-between", "marginTop": "20px"}, children=[
             html.Div([
                 dbc.NavLink("Go to TaxStax plot →", href="/taxstax/taxstax", style={"fontSize": "0.9rem"}),
@@ -106,13 +119,14 @@ layout = dbc.Container(
     Output("upload-abundance-status", "children"),
     Output("store-generated-mapping", "data"),
     Output("abundance-conversion-status", "children"),
+    Output("store-abundance-filenames", "data"),
     Input("upload-abundance", "contents"),
     State("upload-abundance", "filename"),
     prevent_initial_call=True,
 )
 def store_abundance(contents_list, filenames):
     if not contents_list:
-        return None, "", None, ""
+        return (dash.no_update,) * 5
     try:
         if not filenames or len(contents_list) != len(filenames):
             raise ValueError("Could not match each uploaded file to its filename.")
@@ -171,47 +185,50 @@ def store_abundance(contents_list, filenames):
                 html.Div(f"Detected format(s): {format_text}", style={"color": "#3a5f78"}),
                 *messages,
             ]),
+            filenames,
         )
     except Exception as e:
-        return None, f"✗ {e}", None, ""
+        return None, f"✗ {e}", None, "", None
 
 
 # Samplesheet upload, store
 @callback(
     Output("store-samplesheet", "data"),
     Output("upload-samplesheet-status", "children"),
+    Output("store-samplesheet-filename", "data"),
     Input("upload-samplesheet", "contents"),
     State("upload-samplesheet", "filename"),
     prevent_initial_call=True,
 )
 def store_samplesheet(contents, filename):
     if not contents:
-        return None, ""
+        return (dash.no_update,) * 3
     try:
         df = parse_tsv(contents, dtype=str)
         df.columns = df.columns.str.strip()
         df = df.map(lambda value: value.strip() if isinstance(value, str) else value)
-        return df.to_json(orient="split"), f"{filename}"
+        return df.to_json(orient="split"), f"{filename}", filename
     except Exception as e:
-        return None, f"✗ {e}"
+        return None, f"✗ {e}", None
 
 
 # Legend upload, store
 @callback(
     Output("store-legend", "data"),
     Output("upload-legend-status", "children"),
+    Output("store-legend-filename", "data"),
     Input("upload-legend", "contents"),
     State("upload-legend", "filename"),
     prevent_initial_call=True,
 )
 def store_legend_upload(contents, filename):
     if not contents:
-        return None, ""
+        return (dash.no_update,) * 3
     try:
         df = parse_tsv(contents)
-        return df.to_json(orient="split"), f"{filename}"
+        return df.to_json(orient="split"), f"{filename}", filename
     except Exception as e:
-        return None, f"✗ {e}"
+        return None, f"✗ {e}", None
 
 
 # Clear buttons, reset stores + upload widgets
@@ -220,6 +237,7 @@ def store_legend_upload(contents, filename):
     Output("upload-abundance-status", "children", allow_duplicate=True),
     Output("store-generated-mapping", "data", allow_duplicate=True),
     Output("abundance-conversion-status", "children", allow_duplicate=True),
+    Output("store-abundance-filenames", "data", allow_duplicate=True),
     Output("upload-abundance", "contents"),
     Output("upload-abundance", "filename"),
     Input("btn-clear-abundance", "n_clicks"),
@@ -230,13 +248,15 @@ def clear_abundance(n):
         return (
             dash.no_update, dash.no_update, dash.no_update,
             dash.no_update, dash.no_update, dash.no_update,
+            dash.no_update,
         )
-    return None, "", None, "", None, None
+    return None, "", None, "", None, None, None
 
 
 @callback(
     Output("store-samplesheet", "data", allow_duplicate=True),
     Output("upload-samplesheet-status", "children", allow_duplicate=True),
+    Output("store-samplesheet-filename", "data", allow_duplicate=True),
     Output("upload-samplesheet", "contents"),
     Output("upload-samplesheet", "filename"),
     Input("btn-clear-samplesheet", "n_clicks"),
@@ -244,13 +264,14 @@ def clear_abundance(n):
 )
 def clear_samplesheet(n):
     if not n:
-        return dash.no_update, dash.no_update, dash.no_update, dash.no_update
-    return None, "", None, None
+        return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
+    return None, "", None, None, None
 
 
 @callback(
     Output("store-legend", "data", allow_duplicate=True),
     Output("upload-legend-status", "children", allow_duplicate=True),
+    Output("store-legend-filename", "data", allow_duplicate=True),
     Output("upload-legend", "contents"),
     Output("upload-legend", "filename"),
     Input("btn-clear-legend", "n_clicks"),
@@ -258,15 +279,42 @@ def clear_samplesheet(n):
 )
 def clear_legend(n):
     if not n:
-        return dash.no_update, dash.no_update, dash.no_update, dash.no_update
-    return None, "", None, None
+        return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
+    return None, "", None, None, None
+
+
+@callback(
+    Output("active-upload-summary", "children"),
+    Input("store-abundance", "data"),
+    Input("store-abundance-filenames", "data"),
+    Input("store-samplesheet", "data"),
+    Input("store-samplesheet-filename", "data"),
+    Input("store-legend", "data"),
+    Input("store-legend-filename", "data"),
+)
+def show_active_uploads(abundance, abundance_filenames, samplesheet, samplesheet_filename,
+                        legend, legend_filename):
+    def label(data, filenames):
+        if not data:
+            return "None"
+        if not filenames:
+            return "Unknown filename (clear or re-upload to confirm)"
+        if isinstance(filenames, list):
+            return html.Ul([html.Li(name) for name in filenames])
+        return filenames
+
+    return html.Ul([
+        html.Li([html.Strong("Abundance: "), label(abundance, abundance_filenames)]),
+        html.Li([html.Strong("Samplesheet: "), label(samplesheet, samplesheet_filename)]),
+        html.Li([html.Strong("Color legend: "), label(legend, legend_filename)]),
+    ], style={"marginBottom": "0", "paddingLeft": "20px"})
 
 #new 
 # Show the button only when multiple abundance files are loaded
 @callback(
     Output("btn-download-combined", "style"),
     Input("store-abundance", "data"),
-    State("upload-abundance", "filename"),
+    Input("store-abundance-filenames", "data"),
 )
 def toggle_combined_button(data, filenames):
     visible = bool(data) and isinstance(filenames, list) and len(filenames) > 1
