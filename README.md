@@ -58,12 +58,6 @@ python src/taxstax/app.py
 
 By default the app runs on `http://127.0.0.1:8050/taxstax/`.
 
-#### Running conversion tests
-
-```bash
-PYTHONPATH=src python -m unittest discover -s tests
-```
-
 # Input file formats
 ## Abundance file(s)
 TaxStax supports multiple abundance input formats, so the tool is usable on GermGenie runs, EMU runs or combined EMU runs.
