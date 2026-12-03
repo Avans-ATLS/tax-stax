@@ -485,7 +485,7 @@ def render_plot(
             ))
             counts = [sp_vals.get(s, 0) for s in sample_order]
             fig.add_trace(go.Bar(
-                name=f"<i>{sp}</i>",
+                name=sp if sp in ["Other", "Other species < 1%"] else f"<i>{sp}</i>",
                 x=sample_order,
                 y=counts,
                 customdata=counts,
