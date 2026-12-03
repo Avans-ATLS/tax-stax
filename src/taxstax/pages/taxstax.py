@@ -485,7 +485,7 @@ def render_plot(
             ))
             counts = [sp_vals.get(s, 0) for s in sample_order]
             fig.add_trace(go.Bar(
-                name=sp,
+                name=f"<i>{sp}</i>",
                 x=sample_order,
                 y=counts,
                 customdata=counts,
@@ -495,7 +495,7 @@ def render_plot(
                 width=bar_width,
                 hovertemplate=(
                     f"<b>%{{x}}</b><br>Species: {sp}<br>"
-                    "Count: %{customdata:.0f}<br>"
+                    # "Count: %{customdata:.0f}<br>"
                     "Relative abundance: %{y:.1f}%<extra></extra>"
                 ),
             ))
