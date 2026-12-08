@@ -175,6 +175,18 @@ Demo files are provided in the [demo folder](https://github.com/Avans-ATLS/tax-s
 13. Click **Save settings**, then reload the app (or change a few settings), and use **Load settings** to confirm your saved configuration is restored.
 14. Click **Download legend TSV** and confirm the exported file matches the colors currently shown in the legend editor.
 
+# Helper scripts
+## [genus_collapse.py](https://github.com/Avans-ATLS/tax-stax/blob/main/helper_scripts/genus_collapse.py)
+
+`genus_collapse.py` shortens species labels in a GermGenie relative-abundance TSV to their first word (usually the genus). Labels beginning with `Other species` are left unchanged. The other columns are preserved. Genus-level summaries can make the chart easier to read and highlight broader patterns in community composition.
+
+### Run it
+```bash
+python genus_collapse.py --input "path/to/germgenie_output.tsv"
+```
+
+By default, the script writes a new file beside the input, named `<input-name>_genus_collapsed.tsv`. Use the `--output` flag to choose a different output path.
+
 # License
 [GNU GPL-3.0 license](https://github.com/Avans-ATLS/tax-stax/blob/main/LICENSE)
 ---
