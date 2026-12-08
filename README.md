@@ -29,7 +29,7 @@ Alpha diversity             |  Beta diversity
 - Live color editing per species via the legend editor
 - Adjustable bar width, font size, figure size, legend position, axis rotation, titles
 - Beta diversity PCoA and PCA plots in 2D and interactive 3D, plus a clustered Bray-Curtis heatmap
-- Optional 2D 95% group-spread ellipses use a bivariate-normal covariance model. They describe sample spread, not confidence intervals for group means, and require at least three non-collinear samples per group.
+- Optional 2D 95% group-spread ellipses use a bivariate-normal covariance model. They describe sample spread and require at least three non-collinear samples per group.
 - Export the plot as a standalone interactive HTML file
 - Save/load all plot settings as a JSON file for reproducibility
 - Export and upload custom color legends as a TSV for reproducibility

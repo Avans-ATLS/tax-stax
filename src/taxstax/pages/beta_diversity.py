@@ -532,15 +532,20 @@ def render_beta_3d_plot(
             f"{prefix}{i + 1} ({variance[i] if i < len(variance) else 0.0:.1f}%)"
             for i in range(3)
         ]
+        scene_axis_style = dict(
+            showbackground=True, backgroundcolor="#E5ECF6",
+            showgrid=True, gridcolor="white", gridwidth=2,
+            showline=False, ticks="", zeroline=True, zerolinecolor="white",
+        )
         legend, margin_extra = _legend_layout(legend_pos or "right")
         fig.update_layout(
             template="simple_white", autosize=False, width=fig_w, height=fig_h,
             title=dict(text=f"{plot_title} (3D)" if plot_title else "3D ordination",
                        font=dict(size=font_size + 2)),
             scene=dict(
-                xaxis_title=x_title or axis_titles[0],
-                yaxis_title=y_title or axis_titles[1],
-                zaxis_title=axis_titles[2],
+                xaxis=dict(title=x_title or axis_titles[0], **scene_axis_style),
+                yaxis=dict(title=y_title or axis_titles[1], **scene_axis_style),
+                zaxis=dict(title=axis_titles[2], **scene_axis_style),
             ),
             font=dict(size=font_size), showlegend=legend_pos != "hidden", legend=legend,
             margin={"l": 60, "r": 20, "t": 40, "b": 60, **margin_extra},
