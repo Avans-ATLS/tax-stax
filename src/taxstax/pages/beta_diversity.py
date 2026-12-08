@@ -21,6 +21,7 @@ import plotly.graph_objects as go
 from dash import Input, Output, State, callback, dcc, html
 from scipy.cluster.hierarchy import leaves_list, linkage
 from scipy.spatial.distance import squareform
+from scipy.stats import chi2
 
 from components import RIGHT_SIDEBAR_STYLE, SIDEBAR_STYLE, UPLOAD_STYLE, section_label
 from data import (
@@ -66,6 +67,23 @@ def _legend_layout(position: str) -> tuple[dict, dict]:
     return dict(x=1.02, xanchor="left", y=1, yanchor="top"), {"r": 120}
 
 
+def _group_spread_ellipse(xs, ys):
+    """Return a 95% bivariate-normal spread ellipse, or None if degenerate."""
+    points = np.column_stack((xs, ys))
+    if len(points) < 3 or not np.isfinite(points).all():
+        return None
+    covariance = np.cov(points, rowvar=False)
+    eigenvalues, eigenvectors = np.linalg.eigh(covariance)
+    if eigenvalues[-1] <= 0 or eigenvalues[0] <= eigenvalues[-1] * 1e-12:
+        return None
+    angles = np.linspace(0, 2 * np.pi, 101)
+    circle = np.stack((np.cos(angles), np.sin(angles)))
+    ellipse = points.mean(axis=0)[:, None] + (
+        eigenvectors @ np.diag(np.sqrt(eigenvalues * chi2.ppf(0.95, 2))) @ circle
+    )
+    return ellipse[0], ellipse[1]
+
+
 layout = dbc.Container(
     fluid=True,
     style={"padding": "0"},
@@ -106,6 +124,16 @@ layout = dbc.Container(
                         value=[], style={"fontSize": "0.82rem"},
                         switch=True,
                     ),
+
+                    section_label("Group ellipses (2D)"),
+                    dbc.Checklist(
+                        id="checklist-beta-ellipses",
+                        options=[{"label": " Show 95% spread ellipses", "value": "show"}],
+                        value=[], style={"fontSize": "0.82rem"},
+                        switch=True,
+                    ),
+                    html.Small("Normal-distribution spread, not a confidence interval for the mean.",
+                               style={"fontSize": "0.72rem", "color": "#666"}),
 
                     section_label("Point size"),
                     dcc.Slider(id="slider-beta-point-size", min=3, max=18, step=1, value=9,
@@ -325,10 +353,11 @@ def update_beta_data(abundance_json, ss_json, method):
     Input("input-beta-ytitle", "value"),
     Input("input-beta-title", "value"),
     Input("dropdown-beta-legend", "value"),
+    Input("checklist-beta-ellipses", "value"),
 )
 def render_beta_plot(
     data_json, included_groups, show_labels_val, point_size, palette_name,
-    font_size, fig_width, fig_height, x_title, y_title, plot_title, legend_pos,
+    font_size, fig_width, fig_height, x_title, y_title, plot_title, legend_pos, show_ellipses=None,
 ):
     fig_w = int(fig_width or 900)
     fig_h = int(fig_height or 600)
@@ -366,6 +395,7 @@ def render_beta_plot(
         default_ytitle = f"{axis_prefix}2 ({var2:.1f}%)"
 
         fig = go.Figure()
+        skipped_groups = []
         for i, g in enumerate(included_groups):
             color = palette[i % len(palette)]
             group_records = [r for r in records if g in r["groups"]]
@@ -375,9 +405,23 @@ def render_beta_plot(
             ys = [r["axis2"] for r in group_records]
             samples = [r["sample"] for r in group_records]
 
+            if show_ellipses and "show" in show_ellipses:
+                ellipse = _group_spread_ellipse(xs, ys)
+                if ellipse is None:
+                    skipped_groups.append(g)
+                else:
+                    rgb = tuple(int(color[j:j + 2], 16) for j in (1, 3, 5))
+                    fig.add_trace(go.Scatter(
+                        x=ellipse[0], y=ellipse[1], mode="lines",
+                        line=dict(color=color, width=2),
+                        fill="toself", fillcolor=f"rgba({rgb[0]},{rgb[1]},{rgb[2]},0.15)",
+                        legendgroup=g, showlegend=False, hoverinfo="skip",
+                    ))
+
             fig.add_trace(go.Scatter(
                 x=xs, y=ys, mode="markers+text" if show_labels else "markers",
                 name=g,
+                legendgroup=g,
                 text=samples,
                 textposition="top center",
                 textfont=dict(size=max(font_size - 3, 1)),
@@ -403,7 +447,12 @@ def render_beta_plot(
             hovermode="closest",
         )
 
-        return fig, graph_style, ""
+        warning = ""
+        if skipped_groups:
+            warning = ("95% spread ellipses could not be drawn for: "
+                       + ", ".join(skipped_groups)
+                       + ". Each group needs at least three non-collinear samples.")
+        return fig, graph_style, warning
 
     except Exception as e:
         return empty(f"Error: {e}", error=True), graph_style, ""
@@ -621,11 +670,12 @@ def export_beta_3d_html(n, figure):
     State("dropdown-beta-legend", "value"),
     State("dropdown-beta-heatmap-scale", "value"),
     State("input-beta-heatmap-height", "value"),
+    State("checklist-beta-ellipses", "value"),
     prevent_initial_call=True,
 )
 def save_beta_settings(n, method, groups, show_labels, point_size, palette,
                       font_size, fig_width, fig_height, x_title, y_title, plot_title,
-                      legend_pos, heatmap_scale, heatmap_height):
+                      legend_pos, heatmap_scale, heatmap_height, show_ellipses):
     if not n:
         return dash.no_update
     settings = {
@@ -643,6 +693,7 @@ def save_beta_settings(n, method, groups, show_labels, point_size, palette,
         "legend_position": legend_pos,
         "heatmap_scale": heatmap_scale,
         "heatmap_height": heatmap_height,
+        "show_ellipses": show_ellipses,
     }
     return dict(content=json.dumps(settings, indent=2),
                 filename="beta_diversity_settings.json", type="application/json")
@@ -664,6 +715,7 @@ def save_beta_settings(n, method, groups, show_labels, point_size, palette,
     Output("dropdown-beta-legend", "value", allow_duplicate=True),
     Output("dropdown-beta-heatmap-scale", "value", allow_duplicate=True),
     Output("input-beta-heatmap-height", "value", allow_duplicate=True),
+    Output("checklist-beta-ellipses", "value", allow_duplicate=True),
     Output("upload-beta-settings-status", "children"),
     Input("upload-beta-settings", "contents"),
     State("upload-beta-settings", "filename"),
@@ -672,7 +724,7 @@ def save_beta_settings(n, method, groups, show_labels, point_size, palette,
 )
 def load_beta_settings(contents, filename, group_options):
     if not contents:
-        return (dash.no_update,) * 14 + ("",)
+        return (dash.no_update,) * 15 + ("",)
     try:
         _header, encoded = contents.split(",", 1)
         settings = json.loads(base64.b64decode(encoded).decode("utf-8"))
@@ -696,10 +748,11 @@ def load_beta_settings(contents, filename, group_options):
             settings.get("legend_position", "right"),
             settings.get("heatmap_scale", "Viridis_r"),
             settings.get("heatmap_height", 650),
+            settings.get("show_ellipses", []),
             str(filename or "Loaded settings"),
         )
     except (ValueError, KeyError, TypeError) as error:
-        return (dash.no_update,) * 14 + (f"Could not load settings: {error}",)
+        return (dash.no_update,) * 15 + (f"Could not load settings: {error}",)
 
 
 # Clear beta-diversity settings and restore defaults
@@ -721,17 +774,18 @@ def load_beta_settings(contents, filename, group_options):
     Output("dropdown-beta-legend", "value", allow_duplicate=True),
     Output("dropdown-beta-heatmap-scale", "value", allow_duplicate=True),
     Output("input-beta-heatmap-height", "value", allow_duplicate=True),
+    Output("checklist-beta-ellipses", "value", allow_duplicate=True),
     Input("btn-clear-beta-settings", "n_clicks"),
     State("beta-groups-included", "options"),
     prevent_initial_call=True,
 )
 def clear_beta_settings(n, group_options):
     if not n:
-        return (dash.no_update,) * 17
+        return (dash.no_update,) * 18
     all_groups = [option["value"] for option in (group_options or [])]
     return (
         "", None, None,
         "pcoa", all_groups, [], 9, "Plotly (default)", 12,
         900, 600, "", "", "",
-        "right", "Viridis_r", 650,
+        "right", "Viridis_r", 650, [],
     )
