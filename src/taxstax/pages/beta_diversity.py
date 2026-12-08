@@ -7,7 +7,7 @@ Upload page. Ordination is always computed from the RAW abundance data (not
 the Top-N / min-% filtered view used on the TaxStax barplot page), since
 collapsing rare taxa into "Other" would distort sample dissimilarities.
 
-store-beta-data and download-beta-html are page-local (defined in this
+store-beta-data and the downloads are page-local (defined in this
 page's own layout) since nothing else needs them — no app.py changes required.
 """
 
@@ -73,6 +73,7 @@ layout = dbc.Container(
         # page-local state
         dcc.Store(id="store-beta-data"),
         dcc.Download(id="download-beta-html"),
+        dcc.Download(id="download-beta-3d-html"),
         dcc.Download(id="download-beta-settings"),
 
         dbc.Row(
@@ -113,6 +114,8 @@ layout = dbc.Container(
                     section_label("Export plot"),
                     dbc.Button("HTML", id="btn-export-beta-html", size="sm", color="secondary",
                                outline=True, style={"width": "100%"}),
+                    dbc.Button("3D HTML", id="btn-export-beta-3d-html", size="sm", color="secondary",
+                               outline=True, style={"width": "100%", "marginTop": "6px"}),
 
                     section_label("Settings"),
                     dbc.Button("Save settings", id="btn-save-beta-settings", size="sm", color="secondary",
@@ -145,6 +148,15 @@ layout = dbc.Container(
                             "toImageButtonOptions": {"format": "png", "filename": "beta_diversity_export", "scale": 3},
                             "displayModeBar": True,
                             "modeBarButtonsToRemove": ["select2d", "lasso2d"],
+                            "responsive": False,
+                        },
+                    ),
+                    dcc.Graph(
+                        id="beta-diversity-3d-plot",
+                        style={"height": "640px"},
+                        config={
+                            "toImageButtonOptions": {"format": "png", "filename": "beta_diversity_3d", "scale": 3},
+                            "displayModeBar": True,
                             "responsive": False,
                         },
                     ),
@@ -264,7 +276,7 @@ def update_beta_data(abundance_json, ss_json, method):
             return None
 
         ordination_df, variance_explained, axis_prefix = compute_beta_ordination(
-            df, method=method or "pcoa", n_axes=2
+            df, method=method or "pcoa", n_axes=3
         )
 
         named_groups = [g for g in groups if g != "All"]
@@ -282,6 +294,7 @@ def update_beta_data(abundance_json, ss_json, method):
                 "sample": row["sample"],
                 "axis1": row["axis1"],
                 "axis2": row["axis2"],
+                "axis3": row["axis3"],
                 "groups": sample_to_groups.get(row["sample"], ["All"]),
             }
             for _, row in ordination_df.iterrows()
@@ -396,7 +409,100 @@ def render_beta_plot(
         return empty(f"Error: {e}", error=True), graph_style, ""
 
 
-# 3b. Clustered heatmap of Bray-Curtis dissimilarities (average linkage)
+# 3b. Render the interactive 3D ordination using the same sample coordinates.
+@callback(
+    Output("beta-diversity-3d-plot", "figure"),
+    Output("beta-diversity-3d-plot", "style"),
+    Input("store-beta-data", "data"),
+    Input("beta-groups-included", "value"),
+    Input("checklist-beta-show-labels", "value"),
+    Input("slider-beta-point-size", "value"),
+    Input("dropdown-beta-palette", "value"),
+    Input("slider-beta-fontsize", "value"),
+    Input("input-beta-fig-width", "value"),
+    Input("input-beta-fig-height", "value"),
+    Input("input-beta-xtitle", "value"),
+    Input("input-beta-ytitle", "value"),
+    Input("input-beta-title", "value"),
+    Input("dropdown-beta-legend", "value"),
+)
+def render_beta_3d_plot(
+    data_json, included_groups, show_labels_val, point_size, palette_name,
+    font_size, fig_width, fig_height, x_title, y_title, plot_title, legend_pos,
+):
+    fig_w = int(fig_width or 900)
+    fig_h = int(fig_height or 600)
+    graph_style = {"height": f"{fig_h + GRAPH_GAP_PX}px"}
+    font_size = int(font_size or 12)
+    point_size = int(point_size or 9)
+
+    def empty(msg, error=False):
+        fig = go.Figure()
+        fig.update_layout(
+            template="simple_white", autosize=False, width=fig_w, height=fig_h,
+            annotations=[{"text": msg, "xref": "paper", "yref": "paper",
+                          "x": 0.5, "y": 0.5, "showarrow": False,
+                          "font": {"size": 13, "color": "#c0392b" if error else "#9ab0c8"}}],
+        )
+        return fig, graph_style
+
+    if not data_json:
+        return empty("Upload an abundance TSV on the Upload page to get started.")
+    if not included_groups:
+        return empty("No groups selected.")
+
+    try:
+        payload = json.loads(data_json)
+        records = payload["records"]
+        variance = payload["variance_explained"]
+        prefix = payload["axis_prefix"]
+        palette = PALETTES.get(palette_name, PALETTES["Plotly (default)"])
+        show_labels = bool(show_labels_val) and "show" in show_labels_val
+
+        fig = go.Figure()
+        for i, group in enumerate(included_groups):
+            group_records = [record for record in records if group in record["groups"]]
+            if not group_records:
+                continue
+            fig.add_trace(go.Scatter3d(
+                x=[record["axis1"] for record in group_records],
+                y=[record["axis2"] for record in group_records],
+                z=[record["axis3"] for record in group_records],
+                text=[record["sample"] for record in group_records],
+                mode="markers+text" if show_labels else "markers",
+                name=group,
+                textposition="top center",
+                textfont=dict(size=max(font_size - 3, 1)),
+                marker=dict(size=point_size, color=palette[i % len(palette)],
+                            line=dict(width=1, color="#ffffff")),
+                hovertemplate=(f"<b>%{{text}}</b><br>{prefix}1: %{{x:.3f}}"
+                               f"<br>{prefix}2: %{{y:.3f}}<br>{prefix}3: %{{z:.3f}}<extra></extra>"),
+            ))
+
+        axis_titles = [
+            f"{prefix}{i + 1} ({variance[i] if i < len(variance) else 0.0:.1f}%)"
+            for i in range(3)
+        ]
+        legend, margin_extra = _legend_layout(legend_pos or "right")
+        fig.update_layout(
+            template="simple_white", autosize=False, width=fig_w, height=fig_h,
+            title=dict(text=f"{plot_title} (3D)" if plot_title else "3D ordination",
+                       font=dict(size=font_size + 2)),
+            scene=dict(
+                xaxis_title=x_title or axis_titles[0],
+                yaxis_title=y_title or axis_titles[1],
+                zaxis_title=axis_titles[2],
+            ),
+            font=dict(size=font_size), showlegend=legend_pos != "hidden", legend=legend,
+            margin={"l": 60, "r": 20, "t": 40, "b": 60, **margin_extra},
+            uirevision="beta-3d",
+        )
+        return fig, graph_style
+    except Exception as e:
+        return empty(f"Error: {e}", error=True)
+
+
+# 3c. Clustered heatmap of Bray-Curtis dissimilarities (average linkage)
 @callback(
     Output("beta-heatmap-plot", "figure"),
     Output("beta-heatmap-plot", "style"),
@@ -482,6 +588,19 @@ def export_beta_html(n, figure):
         return dash.no_update
     html_str = go.Figure(figure).to_html(full_html=True, include_plotlyjs="cdn")
     return dict(content=html_str, filename="beta_diversity_export.html", type="text/html")
+
+
+@callback(
+    Output("download-beta-3d-html", "data"),
+    Input("btn-export-beta-3d-html", "n_clicks"),
+    State("beta-diversity-3d-plot", "figure"),
+    prevent_initial_call=True,
+)
+def export_beta_3d_html(n, figure):
+    if not n or not figure:
+        return dash.no_update
+    html_str = go.Figure(figure).to_html(full_html=True, include_plotlyjs="cdn")
+    return dict(content=html_str, filename="beta_diversity_3d_export.html", type="text/html")
 
 
 # Save beta-diversity controls to JSON

@@ -28,6 +28,7 @@ Alpha diversity             |  Beta diversity
 - Option to annotate samples with total input reads and/or % mapped reads
 - Live color editing per species via the legend editor
 - Adjustable bar width, font size, figure size, legend position, axis rotation, titles
+- Beta diversity PCoA and PCA plots in 2D and interactive 3D, plus a clustered Bray-Curtis heatmap
 - Export the plot as a standalone interactive HTML file
 - Save/load all plot settings as a JSON file for reproducibility
 - Export and upload custom color legends as a TSV for reproducibility

@@ -330,7 +330,9 @@ def pca_svd(matrix: np.ndarray, n_axes: int = 2) -> tuple[np.ndarray, list[float
     centered = matrix - matrix.mean(axis=0, keepdims=True)
     u, s, _vt = np.linalg.svd(centered, full_matrices=False)
     total_var = np.sum(s ** 2)
-    coords = u[:, :n_axes] * s[:n_axes]
+    coords = np.zeros((matrix.shape[0], n_axes))
+    count = min(n_axes, len(s))
+    coords[:, :count] = u[:, :count] * s[:count]
     variance_explained = [
         float((s[i] ** 2) / total_var * 100) if total_var > 0 and i < len(s) else 0.0
         for i in range(n_axes)
