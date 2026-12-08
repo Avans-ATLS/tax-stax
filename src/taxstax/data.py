@@ -374,5 +374,16 @@ def compute_beta_ordination(
     return result, variance_explained, axis_prefix
 
 
+def compute_beta_distance_matrix(
+    df: pd.DataFrame, samples: Optional[list[str]] = None
+) -> tuple[np.ndarray, list[str]]:
+    """Bray-Curtis dissimilarity matrix (raw abundances) for the given samples."""
+    pivot = df.pivot_table(index="sample", columns="species", values="abundance",
+                            aggfunc="sum", fill_value=0.0)
+    if samples is not None:
+        pivot = pivot.loc[[s for s in pivot.index if s in set(samples)]]
+    return bray_curtis_dissimilarity(pivot.to_numpy(dtype=float)), pivot.index.tolist()
+
+
 def settings_to_json(**kwargs) -> str:
     return json.dumps(kwargs, indent=2)

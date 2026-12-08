@@ -16,20 +16,54 @@ import json
 
 import dash
 import dash_bootstrap_components as dbc
+import numpy as np
 import plotly.graph_objects as go
 from dash import Input, Output, State, callback, dcc, html
+from scipy.cluster.hierarchy import leaves_list, linkage
+from scipy.spatial.distance import squareform
 
 from components import RIGHT_SIDEBAR_STYLE, SIDEBAR_STYLE, UPLOAD_STYLE, section_label
 from data import (
     ORDINATION_METHODS,
     PALETTES,
     apply_samplesheet,
+    compute_beta_distance_matrix,
     compute_beta_ordination,
     df_from_store,
 )
 
 dash.register_page(__name__, path="/beta-diversity", name="Beta diversity",
                     title="TaxStax - Beta diversity")
+
+LEGEND_POSITIONS = {
+    "right": "Right",
+    "bottom": "Bottom",
+    "top": "Top",
+    "inside": "Inside plot (top right)",
+    "hidden": "Hidden",
+}
+
+HEATMAP_SCALES = {
+    "Viridis": "Viridis_r", "Cividis": "Cividis_r", "Blues": "Blues",
+    "Greys": "Greys", "Magma": "Magma_r", "YlOrRd": "YlOrRd", "RdBu": "RdBu_r",
+}
+
+# Extra vertical space between stacked plots so axis titles never collide
+GRAPH_GAP_PX = 40
+
+
+def _legend_layout(position: str) -> tuple[dict, dict]:
+    """Return (legend dict, margin overrides) for the scatter plot."""
+    if position == "hidden":
+        return {}, {}
+    if position == "bottom":
+        return dict(orientation="h", x=0.5, xanchor="center", y=-0.2, yanchor="top"), {"b": 120}
+    if position == "top":
+        return dict(orientation="h", x=0.5, xanchor="center", y=1.02, yanchor="bottom"), {"t": 80}
+    if position == "inside":
+        return dict(x=0.99, xanchor="right", y=0.99, yanchor="top",
+                    bgcolor="rgba(255,255,255,0.7)"), {}
+    return dict(x=1.02, xanchor="left", y=1, yanchor="top"), {"r": 120}
 
 
 layout = dbc.Container(
@@ -114,6 +148,15 @@ layout = dbc.Container(
                             "responsive": False,
                         },
                     ),
+                    dcc.Graph(
+                        id="beta-heatmap-plot",
+                        style={"height": "650px"},
+                        config={
+                            "toImageButtonOptions": {"format": "png", "filename": "beta_diversity_heatmap", "scale": 3},
+                            "displayModeBar": True,
+                            "responsive": False,
+                        },
+                    ),
                 ]),
 
                 # RIGHT SIDEBAR appearance
@@ -137,6 +180,26 @@ layout = dbc.Container(
 
                     section_label("Figure height (px)"),
                     dbc.Input(id="input-beta-fig-height", type="number", value=600, min=300, max=2000, step=50,
+                              style={"fontSize": "0.83rem"}),
+
+                    section_label("Legend location"),
+                    dcc.Dropdown(
+                        id="dropdown-beta-legend",
+                        options=[{"label": v, "value": k} for k, v in LEGEND_POSITIONS.items()],
+                        value="right", clearable=False,
+                        style={"fontSize": "0.82rem"},
+                    ),
+
+                    section_label("Heatmap colour scale"),
+                    dcc.Dropdown(
+                        id="dropdown-beta-heatmap-scale",
+                        options=[{"label": k, "value": v} for k, v in HEATMAP_SCALES.items()],
+                        value="Viridis_r", clearable=False,
+                        style={"fontSize": "0.82rem"},
+                    ),
+
+                    section_label("Heatmap height (px)"),
+                    dbc.Input(id="input-beta-heatmap-height", type="number", value=650, min=300, max=2000, step=50,
                               style={"fontSize": "0.83rem"}),
 
                     section_label("X-axis title"),
@@ -235,6 +298,7 @@ def update_beta_data(abundance_json, ss_json, method):
 # 3. Render the ordination scatter plot
 @callback(
     Output("beta-diversity-plot", "figure"),
+    Output("beta-diversity-plot", "style"),
     Output("beta-plot-warning", "children"),
     Input("store-beta-data", "data"),
     Input("beta-groups-included", "value"),
@@ -247,13 +311,15 @@ def update_beta_data(abundance_json, ss_json, method):
     Input("input-beta-xtitle", "value"),
     Input("input-beta-ytitle", "value"),
     Input("input-beta-title", "value"),
+    Input("dropdown-beta-legend", "value"),
 )
 def render_beta_plot(
     data_json, included_groups, show_labels_val, point_size, palette_name,
-    font_size, fig_width, fig_height, x_title, y_title, plot_title,
+    font_size, fig_width, fig_height, x_title, y_title, plot_title, legend_pos,
 ):
     fig_w = int(fig_width or 900)
     fig_h = int(fig_height or 600)
+    graph_style = {"height": f"{fig_h + GRAPH_GAP_PX}px"}
     font_size = int(font_size or 12)
     point_size = int(point_size or 9)
 
@@ -268,9 +334,9 @@ def render_beta_plot(
         return f
 
     if not data_json:
-        return empty(), ""
+        return empty(), graph_style, ""
     if not included_groups:
-        return empty("No groups selected."), ""
+        return empty("No groups selected."), graph_style, ""
 
     try:
         payload = json.loads(data_json)
@@ -306,23 +372,102 @@ def render_beta_plot(
                 hovertemplate=f"<b>%{{text}}</b><br>{axis_prefix}1: %{{x:.3f}}<br>{axis_prefix}2: %{{y:.3f}}<extra></extra>",
             ))
 
+        legend, margin_extra = _legend_layout(legend_pos or "right")
+        margin = {"l": 60, "r": 20, "t": 40, "b": 60, **margin_extra}
+
         fig.update_layout(
             template="simple_white",
             autosize=False, width=fig_w, height=fig_h,
+            showlegend=legend_pos != "hidden",
+            legend=legend,
             title=dict(text=plot_title, font=dict(size=font_size + 2)) if plot_title else None,
             xaxis=dict(title=dict(text=x_title or default_xtitle, font=dict(size=font_size)),
                        tickfont=dict(size=max(font_size - 1, 1)), zeroline=True),
             yaxis=dict(title=dict(text=y_title or default_ytitle, font=dict(size=font_size)),
                        tickfont=dict(size=max(font_size - 1, 1)), zeroline=True),
             font=dict(size=font_size),
-            margin=dict(l=60, r=20, t=40, b=60),
+            margin=margin,
             hovermode="closest",
         )
 
-        return fig, ""
+        return fig, graph_style, ""
 
     except Exception as e:
-        return empty(f"Error: {e}", error=True), ""
+        return empty(f"Error: {e}", error=True), graph_style, ""
+
+
+# 3b. Clustered heatmap of Bray-Curtis dissimilarities (average linkage)
+@callback(
+    Output("beta-heatmap-plot", "figure"),
+    Output("beta-heatmap-plot", "style"),
+    Input("store-abundance", "data"),
+    Input("store-samplesheet", "data"),
+    Input("beta-groups-included", "value"),
+    Input("slider-beta-fontsize", "value"),
+    Input("input-beta-fig-width", "value"),
+    Input("input-beta-heatmap-height", "value"),
+    Input("dropdown-beta-heatmap-scale", "value"),
+    Input("dropdown-beta-legend", "value"),
+)
+def render_beta_heatmap(abundance_json, ss_json, included_groups, font_size, fig_width,
+                        heatmap_height, colorscale, legend_pos):
+    font_size = int(font_size or 12)
+    size = int(fig_width or 900)
+    height = int(heatmap_height or 650)
+    # Push the heatmap down so it clears the scatter plot's x-axis title
+    style = {"height": f"{height + GRAPH_GAP_PX}px", "marginTop": f"{GRAPH_GAP_PX}px"}
+    fig = go.Figure()
+    fig.update_layout(template="simple_white", autosize=False, width=size, height=height)
+
+    def message(msg):
+        fig.update_layout(annotations=[{"text": msg, "xref": "paper", "yref": "paper",
+                                        "x": 0.5, "y": 0.5, "showarrow": False,
+                                        "font": {"size": 13, "color": "#9ab0c8"}}])
+        return fig, style
+
+    if not abundance_json or not included_groups:
+        return message("No data to cluster.")
+    try:
+        df = df_from_store(abundance_json)
+        ss = df_from_store(ss_json)
+        df, _, groups, _ = apply_samplesheet(df, ss)
+        samples = {s for g in included_groups for s in groups.get(g, [])}
+        dist, names = compute_beta_distance_matrix(df, sorted(samples))
+        if len(names) < 2:
+            return message("At least two samples are needed for clustering.")
+
+        order = leaves_list(linkage(squareform(dist, checks=False), method="average"))
+        names = [names[i] for i in order]
+        dist = dist[np.ix_(order, order)]
+
+        pos = legend_pos or "right"
+        if pos == "bottom":
+            colorbar = dict(title="Bray-Curtis", orientation="h", x=0.5, xanchor="center",
+                            y=-0.3, yanchor="top", len=0.5)
+        elif pos == "top":
+            colorbar = dict(title="Bray-Curtis", orientation="h", x=0.5, xanchor="center",
+                            y=1.02, yanchor="bottom", len=0.5)
+        else:
+            colorbar = dict(title="Bray-Curtis")
+
+        fig.add_trace(go.Heatmap(
+            z=dist, x=names, y=names, colorscale=colorscale or "Viridis_r", zmin=0, zmax=1,
+            showscale=pos != "hidden", colorbar=colorbar,
+            hovertemplate="%{y} vs %{x}<br>%{z:.3f}<extra></extra>",
+        ))
+        fig.update_layout(
+            title=dict(text="Bray-Curtis dissimilarity (hierarchically clustered)",
+                       font=dict(size=font_size + 2)),
+            font=dict(size=font_size),
+            xaxis=dict(type="category", tickangle=-45, tickfont=dict(size=max(font_size - 2, 1))),
+            yaxis=dict(type="category", autorange="reversed",
+                       tickfont=dict(size=max(font_size - 2, 1))),
+            margin=dict(l=100, r=20, t=90 if pos == "top" else 50,
+                        b=190 if pos == "bottom" else 100),
+        )
+        return fig, style
+    except Exception as e:
+        return message(f"Error: {e}")
 
 
 # 4. HTML export
@@ -354,10 +499,14 @@ def export_beta_html(n, figure):
     State("input-beta-xtitle", "value"),
     State("input-beta-ytitle", "value"),
     State("input-beta-title", "value"),
+    State("dropdown-beta-legend", "value"),
+    State("dropdown-beta-heatmap-scale", "value"),
+    State("input-beta-heatmap-height", "value"),
     prevent_initial_call=True,
 )
 def save_beta_settings(n, method, groups, show_labels, point_size, palette,
-                      font_size, fig_width, fig_height, x_title, y_title, plot_title):
+                      font_size, fig_width, fig_height, x_title, y_title, plot_title,
+                      legend_pos, heatmap_scale, heatmap_height):
     if not n:
         return dash.no_update
     settings = {
@@ -372,6 +521,9 @@ def save_beta_settings(n, method, groups, show_labels, point_size, palette,
         "x_title": x_title,
         "y_title": y_title,
         "plot_title": plot_title,
+        "legend_position": legend_pos,
+        "heatmap_scale": heatmap_scale,
+        "heatmap_height": heatmap_height,
     }
     return dict(content=json.dumps(settings, indent=2),
                 filename="beta_diversity_settings.json", type="application/json")
@@ -390,6 +542,9 @@ def save_beta_settings(n, method, groups, show_labels, point_size, palette,
     Output("input-beta-xtitle", "value", allow_duplicate=True),
     Output("input-beta-ytitle", "value", allow_duplicate=True),
     Output("input-beta-title", "value", allow_duplicate=True),
+    Output("dropdown-beta-legend", "value", allow_duplicate=True),
+    Output("dropdown-beta-heatmap-scale", "value", allow_duplicate=True),
+    Output("input-beta-heatmap-height", "value", allow_duplicate=True),
     Output("upload-beta-settings-status", "children"),
     Input("upload-beta-settings", "contents"),
     State("upload-beta-settings", "filename"),
@@ -398,7 +553,7 @@ def save_beta_settings(n, method, groups, show_labels, point_size, palette,
 )
 def load_beta_settings(contents, filename, group_options):
     if not contents:
-        return (dash.no_update,) * 11 + ("",)
+        return (dash.no_update,) * 14 + ("",)
     try:
         _header, encoded = contents.split(",", 1)
         settings = json.loads(base64.b64decode(encoded).decode("utf-8"))
@@ -419,10 +574,13 @@ def load_beta_settings(contents, filename, group_options):
             settings.get("x_title", ""),
             settings.get("y_title", ""),
             settings.get("plot_title", ""),
+            settings.get("legend_position", "right"),
+            settings.get("heatmap_scale", "Viridis_r"),
+            settings.get("heatmap_height", 650),
             str(filename or "Loaded settings"),
         )
     except (ValueError, KeyError, TypeError) as error:
-        return (dash.no_update,) * 11 + (f"Could not load settings: {error}",)
+        return (dash.no_update,) * 14 + (f"Could not load settings: {error}",)
 
 
 # Clear beta-diversity settings and restore defaults
@@ -441,16 +599,20 @@ def load_beta_settings(contents, filename, group_options):
     Output("input-beta-xtitle", "value", allow_duplicate=True),
     Output("input-beta-ytitle", "value", allow_duplicate=True),
     Output("input-beta-title", "value", allow_duplicate=True),
+    Output("dropdown-beta-legend", "value", allow_duplicate=True),
+    Output("dropdown-beta-heatmap-scale", "value", allow_duplicate=True),
+    Output("input-beta-heatmap-height", "value", allow_duplicate=True),
     Input("btn-clear-beta-settings", "n_clicks"),
     State("beta-groups-included", "options"),
     prevent_initial_call=True,
 )
 def clear_beta_settings(n, group_options):
     if not n:
-        return (dash.no_update,) * 14
+        return (dash.no_update,) * 17
     all_groups = [option["value"] for option in (group_options or [])]
     return (
         "", None, None,
         "pcoa", all_groups, [], 9, "Plotly (default)", 12,
         900, 600, "", "", "",
+        "right", "Viridis_r", 650,
     )
